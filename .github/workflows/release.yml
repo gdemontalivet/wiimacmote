@@ -1,0 +1,252 @@
+name: Release (Signed & Notarized)
+
+# Trigger by pushing a version tag (e.g. `git tag v2.0.0 && git push origin v2.0.0`)
+# or via manual Workflow Dispatch.
+#
+# Required repository (or `release` environment) secrets:
+#   APPLE_CERTIFICATE_P12_BASE64       - Developer ID Application cert (.p12), base64-encoded
+#   APPLE_CERTIFICATE_PASSWORD         - Password used when exporting the .p12
+#   APPLE_PROVISIONING_PROFILE_BASE64  - Developer ID provisioning profile for co.moonreef.wiimacmote
+#                                        with the HID Virtual Device capability enabled, base64-encoded
+#   APPLE_TEAM_ID                      - 10-char Apple Team ID (e.g. 5683LA3D9H)
+#   APPLE_ID                           - Apple ID email for notarization
+#   APPLE_APP_SPECIFIC_PASSWORD        - App-specific password from account.apple.com
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version override (defaults to git tag or dev-SHA)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, Sign, Notarize & Package DMG
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Run core tests
+        run: bash Scripts/test-core.sh
+
+      - name: Determine version
+        id: version
+        run: |
+          if [[ -n "${{ inputs.version }}" ]]; then
+            VERSION="${{ inputs.version }}"
+          elif [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="dev-$(git rev-parse --short HEAD)"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building WiiMacMote version: $VERSION"
+
+      - name: Import Developer ID certificate
+        env:
+          P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          if [[ -z "$P12_BASE64" ]]; then
+            echo "::error::Missing secret APPLE_CERTIFICATE_P12_BASE64"
+            exit 1
+          fi
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD=$(openssl rand -base64 24)
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
+
+          echo "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/signing.p12" -k "$KEYCHAIN" -P "$P12_PASSWORD" \
+            -f pkcs12 -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          security find-identity -v -p codesigning "$KEYCHAIN"
+
+      - name: Install Developer ID provisioning profile
+        id: profile
+        env:
+          PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          if [[ -z "$PROFILE_BASE64" ]]; then
+            echo "::error::Missing secret APPLE_PROVISIONING_PROFILE_BASE64"
+            exit 1
+          fi
+          TMP_PROFILE="$RUNNER_TEMP/wiimacmote.provisionprofile"
+          echo "$PROFILE_BASE64" | base64 --decode > "$TMP_PROFILE"
+
+          PLIST="$RUNNER_TEMP/profile.plist"
+          security cms -D -i "$TMP_PROFILE" > "$PLIST"
+
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c "Print :UUID" "$PLIST")
+          PROFILE_NAME=$(/usr/libexec/PlistBuddy -c "Print :Name" "$PLIST")
+          echo "Installed profile: $PROFILE_NAME ($PROFILE_UUID)"
+
+          # Verify the profile carries the HID Virtual Device entitlement.
+          if ! /usr/libexec/PlistBuddy -c "Print :Entitlements:com.apple.developer.hid.virtual.device" "$PLIST" | grep -qi "true"; then
+            echo "::error::Provisioning profile does not contain com.apple.developer.hid.virtual.device = true"
+            exit 1
+          fi
+
+          # Install into both legacy and modern Xcode profile locations.
+          for DIR in \
+            "$HOME/Library/MobileDevice/Provisioning Profiles" \
+            "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            mkdir -p "$DIR"
+            cp "$TMP_PROFILE" "$DIR/${PROFILE_UUID}.provisionprofile"
+          done
+
+          echo "name=$PROFILE_NAME" >> "$GITHUB_OUTPUT"
+          echo "uuid=$PROFILE_UUID" >> "$GITHUB_OUTPUT"
+
+      - name: Build universal Release app (arm64 + x86_64)
+        env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          PROFILE_SPEC: ${{ steps.profile.outputs.name }}
+        run: |
+          xcodebuild \
+            -project wiimacmote.xcodeproj \
+            -scheme wiimacmote \
+            -configuration Release \
+            -derivedDataPath build \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="${{ steps.version.outputs.version }}" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Developer ID Application" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_SPEC" \
+            OTHER_CODE_SIGN_FLAGS="--timestamp --options=runtime" \
+            build
+
+      - name: Verify app signature and virtual HID entitlement
+        run: |
+          APP_PATH="build/Build/Products/Release/wiimacmote.app"
+          lipo -info "$APP_PATH/Contents/MacOS/wiimacmote"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          ENTITLEMENTS=$(codesign -d --entitlements :- "$APP_PATH" 2>/dev/null)
+          echo "$ENTITLEMENTS"
+          echo "$ENTITLEMENTS" | grep -q "com.apple.developer.hid.virtual.device"
+
+      - name: Notarize and staple app
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          APP_PATH="build/Build/Products/Release/wiimacmote.app"
+          ZIP_PATH="$RUNNER_TEMP/WiiMacMote.zip"
+          ditto -c -k --keepParent "$APP_PATH" "$ZIP_PATH"
+
+          RESULT=$(xcrun notarytool submit "$ZIP_PATH" \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+            --wait \
+            --output-format json)
+          echo "$RESULT"
+          STATUS=$(echo "$RESULT" | jq -r '.status')
+          SUBMISSION_ID=$(echo "$RESULT" | jq -r '.id')
+          if [[ "$STATUS" != "Accepted" ]]; then
+            echo "::error::App notarization failed: $STATUS"
+            xcrun notarytool log "$SUBMISSION_ID" \
+              --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_SPECIFIC_PASSWORD" || true
+            exit 1
+          fi
+          xcrun stapler staple "$APP_PATH"
+
+      - name: Package, sign, and notarize DMG
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist dmg-root
+          ditto "build/Build/Products/Release/wiimacmote.app" "dmg-root/WiiMacMote.app"
+          ln -s /Applications dmg-root/Applications
+
+          DMG="dist/WiiMacMote-${VERSION}.dmg"
+          hdiutil create \
+            -volname "WiiMacMote ${VERSION}" \
+            -srcfolder dmg-root \
+            -ov \
+            -format UDZO \
+            "$DMG"
+
+          codesign --sign "Developer ID Application" --timestamp "$DMG"
+
+          RESULT=$(xcrun notarytool submit "$DMG" \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+            --wait \
+            --output-format json)
+          echo "$RESULT"
+          STATUS=$(echo "$RESULT" | jq -r '.status')
+          SUBMISSION_ID=$(echo "$RESULT" | jq -r '.id')
+          if [[ "$STATUS" != "Accepted" ]]; then
+            echo "::error::DMG notarization failed: $STATUS"
+            xcrun notarytool log "$SUBMISSION_ID" \
+              --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_SPECIFIC_PASSWORD" || true
+            exit 1
+          fi
+
+          xcrun stapler staple "$DMG"
+          spctl --assess --type open --context context:primary-signature -vv "$DMG"
+          shasum -a 256 "$DMG" > "${DMG}.sha256"
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WiiMacMote-${{ steps.version.outputs.version }}
+          path: |
+            dist/WiiMacMote-${{ steps.version.outputs.version }}.dmg
+            dist/WiiMacMote-${{ steps.version.outputs.version }}.dmg.sha256
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          DMG="dist/WiiMacMote-${VERSION}.dmg"
+          SHA="${DMG}.sha256"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG" "$SHA" --clobber
+          else
+            gh release create "$TAG" "$DMG" "$SHA" \
+              --verify-tag \
+              --generate-notes \
+              --title "WiiMacMote ${TAG}"
+          fi
