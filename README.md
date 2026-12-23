@@ -1,63 +1,57 @@
 # WiiMacMote
 
-Connect up to **4 Nintendo or third-party Wii Remotes** (with or without **Nunchuk** or **Classic Controller**) to macOS and expose each one as a native macOS Game Controller.
+Use your **Nintendo Wii Remotes** (and third-party clones) as **native macOS Game Controllers** — with or without a **Nunchuk** or **Classic Controller**, for up to **4 players at once**.
 
-## Features
+WiiMacMote pairs your Wii Remotes over Bluetooth and exposes each one as a standard macOS Game Controller, so it works out of the box in **System Settings > Game Controllers**, native Mac games, Apple Arcade, Steam, web browsers, RetroArch, OpenEmu, and Dolphin — including **game rumble**.
 
-- **Native macOS Game Controller (`GCController`) + SDL/Steam/Browser support:** Publishes a virtual HID controller using Apple's `com.apple.developer.hid.virtual.device` entitlement so it appears in **System Settings > Game Controllers**, native Mac games, Apple Arcade, Steam, browsers, RetroArch, OpenEmu, and Dolphin — with bidirectional game rumble!
-- **Works with and without Nunchuk (hot-plug):**
-  - **Standalone (no Nunchuk):** Sideways (NES-style, default) or Upright layout, with optional D-pad → Left Stick mirroring.
-  - **Nunchuk attached:** Automatically switches to Nunchuk Analog Stick → Left Stick, Upright Wiimote D-pad → D-pad, `A → A`, `B → B`, `1 → X`, `2 → Y`, `C → LB`, `Z → LT`, `+ → Menu`, `− → View`, `Home → Guide`. Unplugging the Nunchuk seamlessly switches back.
-  - **Classic Controller / Classic Controller Pro:** Automatically maps dual analog sticks, triggers, D-pad, and all face/shoulder buttons.
-- **Multi-player (up to 4 simultaneous controllers, P1–P4):** Scanning continues automatically until 4 controllers are connected; each player gets its own LED indicator, virtual controller, layout, and rumble channel.
-- **Third-party / non-Nintendo Wii Remote support:**
-  - Auto-detects common third-party Wii Remote clone names.
-  - Includes a **Nearby Bluetooth Devices** picker in the **Bluetooth & 3rd-Party** tab so you can trust & pair *any* clone regardless of its Bluetooth name or VID/PID.
-  - **Automatic PIN fallback:** tries the standard SYNC PIN (reversed Mac MAC), then reversed remote MAC (1+2 / clones), then `0000` (legacy clones).
-- **Modern macOS pairing fixes:** Incorporates the Objective-C runtime-checked `WMPairingBridge` and `WMDeviceRemovalBridge` fixes from the community fork for reliable pairing and unpairing on macOS Sequoia / Tahoe.
+## Download & Install
 
-## Installation
+1. **[Download the latest `WiiMacMote.dmg`](https://github.com/gdemontalivet/wiimacmote/releases/latest)** (Universal app for Apple Silicon and Intel Macs, macOS 14+).
+2. Open the `.dmg` and drag **WiiMacMote** into your **Applications** folder.
+3. Open **WiiMacMote** from **Applications** — releases are Apple Developer ID signed and notarized, so it opens directly with no Gatekeeper workaround.
 
-1. **Download the latest release** from [GitHub Releases](https://github.com/gdemontalivet/wiimacmote/releases/latest) (`WiiMacMote-*.dmg`).
-2. Open the `.dmg` and drag **WiiMacMote** into `/Applications`.
-3. Open **WiiMacMote** from `/Applications` — releases are Developer ID signed and notarized by Apple, so it opens directly without any Gatekeeper bypass.
+## Quick Start
 
-## Permissions Required
+1. **Grant macOS permissions when prompted:**
+   - **Bluetooth** (to discover and pair your Wii Remotes)
+   - **Accessibility** (required by macOS to publish a virtual game controller; reopen WiiMacMote once enabled)
+2. **Connect your Wii Remote(s):**
+   - Make sure **Scan** is active in WiiMacMote.
+   - For a **new** Wii Remote, press the red **SYNC** button behind the battery cover.
+   - For an **already paired** Wii Remote, press any face button (like **1** or **2**).
+   - Repeat for up to **4 controllers (P1–P4)** — each remote lights up its player LED automatically.
+3. **Play!** Your Mac will recognize each connected remote as a standard game controller.
 
-1. **Bluetooth:** Grant access in **System Settings > Privacy & Security > Bluetooth**.
-2. **Accessibility / Input Monitoring (for Virtual Gamepad):** When publishing the virtual controller for the first time, macOS will prompt you to approve **WiiMacMote** in **System Settings > Privacy & Security > Accessibility** (reopen the app once enabled).
+## Controller Layouts
 
-## Local Development & Testing
+### Standalone Wii Remote (no extension)
+- **Sideways (default, classic NES hold):**
+  - D-Pad rotated 90° (mirrored to Left Stick as well so menus work effortlessly)
+  - `2` → **A** · `1` → **B** · `A` → **X** · `B` → **Y** · `+` → **Menu/Start** · `−` → **View/Select** · `Home` → **Guide**
+- **Upright:** Switch any player card between **Sideways** and **Upright** at any time.
 
-```bash
-# Run core protocol, extension, mapper, and third-party matching tests
-bash Scripts/test-core.sh
-```
+### Wii Remote + Nunchuk (automatic hot-plug)
+Plug a Nunchuk in at any time (even mid-game) and WiiMacMote switches automatically:
+- **Nunchuk Stick** → Left Analog Stick
+- **Wiimote D-Pad (upright)** → D-Pad
+- `A` → **A** · `B` → **B** · `1` → **X** · `2` → **Y**
+- `C` → **LB** · `Z` → **LT**
+- `+` → **Menu/Start** · `−` → **View/Select** · `Home` → **Guide**
 
-Build and run `wiimacmote.xcodeproj` in Xcode signed with a provisioning profile for `co.moonreef.wiimacmote` that has the **HID Virtual Device** (`com.apple.developer.hid.virtual.device`) capability enabled.
+Unplugging the Nunchuk switches straight back to standalone mode.
 
-Use **Start Test Controller** in the app's **Controllers** tab to verify macOS Game Controller recognition even without a physical Wii Remote on hand.
+### Classic Controller / Classic Controller Pro (automatic hot-plug)
+Dual analog sticks, triggers (`ZL`/`ZR` + analog `L`/`R`), D-Pad, `A/B/X/Y`, `+`, `−`, and `Home` map automatically.
 
-## Automated Signed & Notarized GitHub Releases
+### Third-Party / Non-Nintendo Wii Remotes
+- Many third-party Wii Remotes are detected and paired automatically.
+- If a third-party remote uses an unusual Bluetooth name, open the **Bluetooth & 3rd-Party** tab while scanning, press **SYNC** on the remote, and click **Pair as Wiimote** next to it. WiiMacMote automatically tries standard SYNC, 1+2, and `0000` PIN fallbacks.
 
-The workflow at `.github/workflows/release.yml` automatically builds a universal (`arm64` + `x86_64`) app, signs it with your **Developer ID Application** certificate and **HID Virtual Device** provisioning profile, notarizes and staples both the `.app` and `.dmg`, and publishes a GitHub Release when you push a `v*` tag (or trigger it manually via **Actions > Release > Run workflow**).
+## Troubleshooting
 
-### One-time GitHub Secrets setup
+- **Game doesn't see the controller?** Check the **Controllers** tab and confirm **macOS Game Controller (Xbox)** is selected (or try **Generic HID Gamepad** for older HID-only apps). You can also use **Start Test Controller** to verify macOS sees the virtual controller in **System Settings > Game Controllers**.
+- **Pairing fails repeatedly?** Replace low batteries, make sure you press the red **SYNC** button (not just `1+2`), or try **Forget** on an old pairing in Saved Controllers and pair fresh.
 
-In your GitHub repository (**Settings > Secrets and variables > Actions**), add these 6 secrets:
+## Building & Contributing
 
-| Secret | How to obtain |
-|---|---|
-| `APPLE_CERTIFICATE_P12_BASE64` | Export your **Developer ID Application** cert + private key from Keychain Access as `.p12`, then run `base64 -i cert.p12 \| pbcopy` |
-| `APPLE_CERTIFICATE_PASSWORD` | The password you chose when exporting `cert.p12` |
-| `APPLE_PROVISIONING_PROFILE_BASE64` | In Apple Developer Portal, create a **Developer ID** provisioning profile for `co.moonreef.wiimacmote` (with **HID Virtual Device** enabled), download it, and run `base64 -i profile.provisionprofile \| pbcopy` |
-| `APPLE_TEAM_ID` | Your 10-character Apple Team ID (`5683LA3D9H`) |
-| `APPLE_ID` | Your Apple Developer account email |
-| `APPLE_APP_SPECIFIC_PASSWORD` | Generate an app-specific password at [account.apple.com](https://account.apple.com) |
-
-### Creating a release
-
-```bash
-git tag v2.0.0
-git push origin v2.0.0
-```
+Interested in building from source or packaging signed releases? See [RELEASING.md](RELEASING.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
