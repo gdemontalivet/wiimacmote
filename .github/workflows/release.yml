@@ -33,7 +33,9 @@ concurrency:
 jobs:
   release:
     name: Build, Sign, Notarize & Package DMG
-    runs-on: macos-26
+    # Use macos-15-intel to avoid GitHub's congested macOS arm64 runner queue;
+    # xcodebuild still cross-compiles a Universal (arm64 + x86_64) binary.
+    runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - name: Checkout

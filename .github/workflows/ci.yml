@@ -3,7 +3,11 @@ name: CI
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - '**.md'
   pull_request:
+    paths-ignore:
+      - '**.md'
 
 permissions:
   contents: read
@@ -15,7 +19,7 @@ concurrency:
 jobs:
   test-and-build:
     name: Core Tests & Unsigned Build
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 25
     steps:
       - name: Checkout
